@@ -1,0 +1,1603 @@
+/*
+ * Equicord, a Discord client mod
+ * Copyright (c) 2024 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import "./styles.css";
+
+import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
+import { addHeaderBarButton, removeHeaderBarButton } from "@api/HeaderBar";
+import { addProfileBadge, BadgePosition, ProfileBadge, removeProfileBadge } from "@api/Badges";
+import { DataStore } from "@api/index";
+import {
+    ModalCloseButton,
+    ModalContent,
+    ModalFooter,
+    ModalHeader,
+    ModalRoot,
+    openModal,
+} from "@utils/modal";
+import definePlugin from "@utils/types";
+import {
+    Button,
+    FluxDispatcher,
+    Forms,
+    IconUtils,
+    Menu,
+    NavigationRouter,
+    React,
+    SnowflakeUtils,
+    TextInput,
+    Tooltip,
+    UserStore,
+} from "@webpack/common";
+import { findByProps } from "@webpack";
+
+// ─── Storage keys ─────────────────────────────────────────────────────────────
+const DS_ALL_DATA = "customProfile_allData";
+const DS_ALL_ENABLED = "customProfile_allEnabled";
+const DS_SLOTS = "customProfile_slots";
+const LS_ALL_DATA = "EqCP_allData";
+const LS_ALL_ENABLED = "EqCP_allEnabled";
+const LS_SLOTS = "EqCP_slots";
+
+// ─── URL builders ─────────────────────────────────────────────────────────────
+function getDecorationUrl(assetId: string, animated = false): string {
+    return `https://cdn.discordapp.com/media/v1/collectibles-shop/${assetId}/${animated ? "animated" : "static"}`;
+}
+
+// ─── Date Formatter ───────────────────────────────────────────────────────────
+function formatDisplayDate(dateStr: string | undefined | null, fallback: string): string {
+    if (!dateStr) return fallback;
+    try {
+        const d = new Date(dateStr + "T12:00:00Z");
+        if (isNaN(d.getTime())) return dateStr;
+        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        return `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+    } catch {
+        return dateStr;
+    }
+}
+
+// ─── Decoration & Effect data ─────────────────────────────────────────────────
+const AVATAR_DECORATIONS = [
+    { id: "1144307957425778779", label: "Hearts" },
+    { id: "1144308196723408958", label: "Hearts Animated" },
+    { id: "1212569433839636530", label: "Lofi Cafe" },
+    { id: "1500908088184668302", label: "Enchanted Ribbon" },
+    { id: "1212570343567261736", label: "Heartbloom" },
+    { id: "1498445907169902712", label: "Ichi-Nyan" },
+    { id: "1333866045303423026", label: "Lovestruck" },
+    { id: "1144308439720394944", label: "Angry" },
+    { id: "1488244261362340101", label: "Chococat" },
+    { id: "1144305233707671573", label: "Soul Leaving Body" },
+    { id: "1462116613682757888", label: "Fallen Angel" },
+    { id: "1144307629225672846", label: "Starry Eyed" },
+    { id: "1341506443718688768", label: "Shocked" },
+    { id: "1385050947767505106", label: "Sippy Juice" },
+    { id: "1369434230693695628", label: "Baker Bear" },
+    { id: "1341506443555110912", label: "Cat Onesie" },
+    { id: "1341506443584471040", label: "Shy(in love)" },
+    { id: "1373015260465987705", label: "Hawks" },
+    { id: "1341506444150702080", label: "Rumbling" },
+    { id: "1333866045282451527", label: "Aim For Love" },
+    { id: "1220514048068812901", label: "Blade Storm" },
+    { id: "1287835633485877369", label: "Spooky Cat Ears" },
+    { id: "1341506443865489408", label: "Cat Ears (Yellow)" },
+    { id: "1462116613691281560", label: "Fallen Angel (White)" },
+    { id: "1500909310971220020", label: "Guardian Wings" },
+    { id: "1341506443567693824", label: "Cat Onesie (Black)" },
+    { id: "1354894010522800158", label: "Berry Bunny" },
+    { id: "1144048977138946230", label: "Glowing Runes" },
+    { id: "1341506443580276736", label: "Shy" },
+    { id: "1306330662965477478", label: "Bubble Tea" },
+    { id: "1309668861788033074", label: "Cozy Post-it" },
+    { id: "1207047014769234001", label: "Fire Element" },
+    { id: "1207047597294886923", label: "Water" },
+    { id: "1207047808838799410", label: "Air" },
+    { id: "1207048049571139584", label: "Earth" },
+    { id: "1207048289610899526", label: "Lightning" },
+    { id: "1207048656289534022", label: "Balance" },
+    { id: "1232070870093008937", label: "Stardust" },
+    { id: "1232071157746765906", label: "Black Hole" },
+    { id: "1232072121950146560", label: "Solar Orbit" },
+    { id: "1232072520249643028", label: "UFO" },
+    { id: "1232072859485208687", label: "Astronaut Helmet" },
+    { id: "1197344326133502032", label: "Glitch" },
+    { id: "1197344396983664670", label: "Cybernetic" },
+    { id: "1197344575832981605", label: "Digital Sunrise" },
+    { id: "1197344636558114986", label: "Implant" },
+];
+
+const PROFILE_EFFECTS = [
+    { id: "1139323092645183591", label: "Hydro Blast" },
+    { id: "1139323093991575696", label: "Sakura Dreams" },
+    { id: "1139323099251232828", label: "Mystic Vines" },
+    { id: "1139323099687436419", label: "Pixie Dust" },
+    { id: "1212582298893946880", label: "Dreamy" },
+    { id: "1212582372877541427", label: "Ki Detonate" },
+    { id: "1212582452640350238", label: "Sushi Mania" },
+    { id: "1139323100568244355", label: "Magic Hearts" },
+    { id: "1139323093551165533", label: "Shatter" },
+    { id: "1139323101008642101", label: "Shuriken Strike" },
+    { id: "1139323101881061466", label: "Power Surge" },
+    { id: "1158572178179108968", label: "Ghoulish Graffiti" },
+    { id: "1158572275507937342", label: "Dark Omens" },
+    { id: "1197344693630009424", label: "Nightrunner" },
+    { id: "1197344764174008452", label: "Uplink Error" },
+    { id: "1217626509737459852", label: "Petal Serenade" },
+    { id: "1217627051217911848", label: "Fellowship of the Spring" },
+    { id: "1217627230818009171", label: "Spring Bloom" },
+    { id: "1228233390260486164", label: "Study Spot" },
+    { id: "1228234634379132958", label: "All Nighter" },
+    { id: "1237654783209508904", label: "Jolly Roger" },
+    { id: "1237654867330469949", label: "Forgotten Treasure" },
+    { id: "1237654942202990602", label: "Haunted Man O' War" },
+    { id: "1232073286582538261", label: "Shooting Stars" },
+    { id: "1232073608168472638", label: "Twilight" },
+    { id: "1207049115339591681", label: "Rock Slide" },
+    { id: "1207049364464345158", label: "Vortex" },
+    { id: "1207049498065375343", label: "Mastery" },
+    { id: "1245088205330710539", label: "Turbo Drive" },
+    { id: "1245088254647205991", label: "Twinkle Trails" },
+];
+
+// ─── Badge data ───────────────────────────────────────────────────────────────
+const NITRO_LEVELS = [
+    { label: "Nitro (New)", icon: "https://cdn.discordapp.com/badge-icons/2ba85e8026a8614b640c2837bcdfe21b.png" },
+    { label: "1 month", icon: "https://cdn.discordapp.com/badge-icons/4f33c4a9c64ce221936bd256c356f91f.png" },
+    { label: "2 months", icon: "https://cdn.discordapp.com/badge-icons/4514fab914bdbfb4ad2fa23df76121a6.png" },
+    { label: "3 months", icon: "https://cdn.discordapp.com/badge-icons/2895086c18d5531d499862e41d1155a6.png" },
+    { label: "6 months", icon: "https://cdn.discordapp.com/badge-icons/0334688279c8359120922938dcb1d6f8.png" },
+    { label: "12 months", icon: "https://cdn.discordapp.com/badge-icons/0d61871f72bb9a33a7ae568c1fb4f20a.png" },
+    { label: "24 months", icon: "https://cdn.discordapp.com/badge-icons/11e2d339068b55d3a506cff34d3780f3.png" },
+    { label: "36 months", icon: "https://cdn.discordapp.com/badge-icons/cd5e2cfd9d7f27a8cdcd3e8a8d5dc9f4.png" },
+    { label: "72 months", icon: "https://cdn.discordapp.com/badge-icons/5b154df19c53dce2af92c9b61e6be5e2.png" },
+];
+
+const BOOST_LEVELS = [
+    { label: "1 Month", icon: "https://cdn.discordapp.com/badge-icons/51040c70d4f20a921ad6674ff86fc95c.png" },
+    { label: "2 Months", icon: "https://cdn.discordapp.com/badge-icons/0e4080d1d333bc7ad29ef6528b6f2fb7.png" },
+    { label: "3 Months", icon: "https://cdn.discordapp.com/badge-icons/72bed924410c304dbe3d00a6e593ff59.png" },
+    { label: "6 Months", icon: "https://cdn.discordapp.com/badge-icons/df199d2050d3ed4ebf84d64ae83989f8.png" },
+    { label: "9 Months", icon: "https://cdn.discordapp.com/badge-icons/996b3e870e8a22ce519b3a50e6bdd52f.png" },
+    { label: "12 Months", icon: "https://cdn.discordapp.com/badge-icons/991c9f39ee33d7537d9f408c3e53141e.png" },
+    { label: "15 Months", icon: "https://cdn.discordapp.com/badge-icons/cb3ae83c15e970e8f3d410bc62cb8b99.png" },
+    { label: "18 Months", icon: "https://cdn.discordapp.com/badge-icons/7142225d31238f6387d9f09efaa02759.png" },
+    { label: "24 Months", icon: "https://cdn.discordapp.com/badge-icons/ec92202290b48d0879b7413d2dde3bab.png" },
+];
+
+const BADGE_DEFS = [
+    { key: "showStaff", id: "bt-staff", iconSrc: "https://cdn.discordapp.com/badge-icons/5e74e9b61934fc1f67c65515d1f7e60d.png", desc: "Discord Staff", link: "https://discord.com/company", inApp: false },
+    { key: "showPartner", id: "bt-partner", iconSrc: "https://cdn.discordapp.com/badge-icons/3f9748e53446a137a052f3454e2de41e.png", desc: "Partnered Server Owner", link: "https://discord.com/partners", inApp: false },
+    { key: "showModAlumni", id: "bt-modalumni", iconSrc: "https://cdn.discordapp.com/badge-icons/fee1624003e2fee35cb398e125dc479b.png", desc: "Moderator Programs Alumni", link: "https://discord.com/moderation", inApp: false },
+    { key: "showHypeSquad", id: "bt-hypesquad", iconSrc: "https://cdn.discordapp.com/badge-icons/bf01d1073931f921909045f3a39fd264.png", desc: "HypeSquad Events", link: "https://discord.com/hypesquad", inApp: false },
+    { key: "showBravery", id: "bt-bravery", iconSrc: "https://cdn.discordapp.com/badge-icons/8a88d63823d8a71cd5e390baa45efa02.png", desc: "HypeSquad Bravery", link: "hypesquad-online", inApp: true },
+    { key: "showBrilliance", id: "bt-brilliance", iconSrc: "https://cdn.discordapp.com/badge-icons/011940fd013da3f7fb926e4a1cd2e618.png", desc: "HypeSquad Brilliance", link: "hypesquad-online", inApp: true },
+    { key: "showBalance", id: "bt-balance", iconSrc: "https://cdn.discordapp.com/badge-icons/3aa41de486fa12454c3761e8e223442e.png", desc: "HypeSquad Balance", link: "hypesquad-online", inApp: true },
+    { key: "showBugHunter2", id: "bt-bughunt2", iconSrc: "https://cdn.discordapp.com/badge-icons/848f79194d4be5ff5f81505cbd0ce1e6.png", desc: "Bug Hunter Level 2", link: "https://support.discord.com/hc/en-us/articles/360046057772-Discord-Bugs", inApp: false },
+    { key: "showBugHunter1", id: "bt-bughunt1", iconSrc: "https://cdn.discordapp.com/badge-icons/2717692c7dca7289b35297368a940dd0.png", desc: "Bug Hunter Level 1", link: "https://support.discord.com/hc/en-us/articles/360046057772-Discord-Bugs", inApp: false },
+    { key: "showVerifiedDev", id: "bt-verifieddev", iconSrc: "https://cdn.discordapp.com/badge-icons/6df5892e0f35b051f8b61eace34f4967.png", desc: "Early Verified Bot Developer", link: "https://discord.com/developers/applications", inApp: false },
+    { key: "showEarlySupporter", id: "bt-earlysup", iconSrc: "https://cdn.discordapp.com/badge-icons/7060786766c9c840eb3019e725d2b358.png", desc: "Early Supporter", link: "premium", inApp: true },
+    { key: "showActiveDev", id: "bt-activedev", iconSrc: "https://cdn.discordapp.com/badge-icons/6bdc42827a38498929a4920da12695d9.png", desc: "Active Developer", link: "https://discord.com/developers/active-developer", inApp: false },
+];
+
+const GIFT_BADGES = [
+    { key: "gift_patron", desc: "Gifting Patron", iconSrc: "https://i.imgur.com/tI4GCxR.png" },
+    { key: "gift_champion", desc: "Gifting Champion", iconSrc: "https://i.imgur.com/Jynm4dV.png" },
+    { key: "gift_luminary", desc: "Gifting Luminary", iconSrc: "https://i.imgur.com/3GRyXIR.png" },
+    { key: "gift_icon", desc: "Gifting Icon", iconSrc: "https://i.imgur.com/chM1tvZ.png" },
+    { key: "gift_hero", desc: "Gifting Hero", iconSrc: "https://i.imgur.com/7bJJJWl.png" },
+    { key: "gift_legendary", desc: "Gifting Legendary", iconSrc: "https://i.imgur.com/gQg96nV.png" },
+];
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+interface CustomData {
+    username?: string;
+    globalName?: string;
+    avatar?: string;
+    banner?: string;
+    bio?: string;
+    pronouns?: string;
+    accentColor?: number;
+    accentColor2?: number;
+    createdAt?: string;
+    nitroDate?: string;
+    boostDate?: string;
+    email?: string;
+    phone?: string;
+    nitro?: boolean;
+    copiedUserId?: string;
+    avatarDecoration?: string;
+    profileEffect?: string;
+    nitroLevel?: number;
+    boostLevel?: number;
+    giftBadges?: string[];
+    [key: string]: any;
+}
+
+interface ProfileSlot {
+    id: string;
+    name: string;
+    data: CustomData;
+}
+
+// ─── State ────────────────────────────────────────────────────────────────────
+let allData: Record<string, CustomData> = {};
+let allEnabled: Record<string, boolean> = {};
+let profileSlots: ProfileSlot[] = [];
+let _ver = 0;
+let _cachedMyId: string | null = null;
+let _cacheInput: any = null, _cacheOutput: any = null, _cacheVersion = -1;
+let _domObserver: MutationObserver | null = null;
+let _domQueued = false, _domBatch: MutationRecord[] = [];
+let _origAvatarFn: any = null, _avatarPatched = false;
+let _origExtractTimestamp: any = null;
+let _realUsername = "", _realGlobalName = "", _trueOriginal: any = null;
+let _avatarMutObs: MutationObserver | null = null;
+let _sweepScheduled = false;
+
+let _hookedUserProfileStore: any = null;
+let _origUPSGetUserProfile: any = null;
+let _origUPSGetGuildMemberProfile: any = null;
+let _hookedDecoStore: any = null;
+let _origDecoURL: any = null;
+
+let _cachedProfileInput: any = null;
+let _cachedProfile: any = null;
+let _cachedProfileVersion: number = 0;
+
+let registeredBadges: ProfileBadge[] = [];
+
+// ─── Accessors ────────────────────────────────────────────────────────────────
+function myId(): string {
+    if (_cachedMyId) return _cachedMyId;
+    try {
+        const id = UserStore.getCurrentUser()?.id;
+        if (id) { _cachedMyId = id; return id; }
+    } catch { }
+    return "";
+}
+function myData(): CustomData { return allData[myId()] || {}; }
+function myEnabled(): boolean { return allEnabled[myId()] || false; }
+function isMe(id: string | null | undefined): boolean {
+    if (!id) return false;
+    const me = myId();
+    return !!me && me === id;
+}
+
+function obfuscateEmail(email: string | null | undefined): string {
+    try {
+        if (!email || typeof email !== "string") return "";
+        const trimmed = email.trim();
+        if (!trimmed) return "";
+        const at = trimmed.indexOf("@");
+        if (at > 1) return trimmed[0] + "***" + trimmed.slice(at - 1);
+        return trimmed;
+    } catch { return ""; }
+}
+
+function obfuscatePhone(phone: string | null | undefined): string {
+    try {
+        if (!phone || typeof phone !== "string") return "";
+        const trimmed = phone.trim();
+        if (!trimmed) return "";
+        const digits = trimmed.replace(/\D/g, "");
+        if (digits.length < 4) return trimmed;
+        return "***-***-" + digits.slice(-4);
+    } catch { return ""; }
+}
+
+// ─── Persistence ──────────────────────────────────────────────────────────────
+function persistSync() {
+    try {
+        localStorage.setItem(LS_ALL_DATA, JSON.stringify(allData));
+        localStorage.setItem(LS_ALL_ENABLED, JSON.stringify(allEnabled));
+        localStorage.setItem(LS_SLOTS, JSON.stringify(profileSlots));
+    } catch { }
+}
+
+function loadSync() {
+    try {
+        const d = localStorage.getItem(LS_ALL_DATA);
+        const e = localStorage.getItem(LS_ALL_ENABLED);
+        const s = localStorage.getItem(LS_SLOTS);
+        if (d) { try { allData = JSON.parse(d); } catch { allData = {}; } }
+        if (e) { try { allEnabled = JSON.parse(e); } catch { allEnabled = {}; } }
+        if (s) { try { profileSlots = JSON.parse(s); } catch { profileSlots = []; } }
+    } catch { }
+}
+
+async function loadAsync() {
+    try {
+        const d = await DataStore.get(DS_ALL_DATA) as Record<string, CustomData> | null;
+        const e = await DataStore.get(DS_ALL_ENABLED) as Record<string, boolean> | null;
+        const s = await DataStore.get(DS_SLOTS) as ProfileSlot[] | null;
+        if (d && typeof d === "object") allData = d;
+        if (e && typeof e === "object") allEnabled = e;
+        if (s && Array.isArray(s)) profileSlots = s;
+        persistSync();
+    } catch { }
+}
+
+function saveAndApply(id: string, draft: CustomData) {
+    allData[id] = { ...draft };
+    allEnabled[id] = true;
+    persistSync();
+    DataStore.set(DS_ALL_DATA, allData).catch(() => { });
+    DataStore.set(DS_ALL_ENABLED, allEnabled).catch(() => { });
+    DataStore.set(DS_SLOTS, profileSlots).catch(() => { });
+    _ver++;
+    _cacheInput = null;
+    _cacheOutput = null;
+    _cachedProfileInput = null;
+    _cachedProfile = null;
+    if (myEnabled()) startDom();
+    scheduleAvatarSweep();
+    refreshBadges();
+    forceRerender();
+}
+
+function clearAndApply(id: string) {
+    delete allData[id];
+    delete allEnabled[id];
+    persistSync();
+    DataStore.set(DS_ALL_DATA, allData).catch(() => { });
+    DataStore.set(DS_ALL_ENABLED, allEnabled).catch(() => { });
+    _ver++;
+    _cacheInput = null;
+    _cacheOutput = null;
+    _cachedProfileInput = null;
+    _cachedProfile = null;
+    _trueOriginal = null;
+    stopDom();
+    scheduleAvatarSweep();
+    clearBadges();
+    forceRerender();
+}
+
+function forceRerender() {
+    try {
+        (UserStore as any)?.emitChange?.();
+        const UPS = findByProps("getUserProfile", "getGuildMemberProfile");
+        UPS?.emitChange?.();
+    } catch { }
+}
+
+function onConnectionOpen() {
+    _cachedMyId = null;
+    _trueOriginal = null;
+    _cacheInput = null;
+    _cacheOutput = null;
+    _cachedProfileInput = null;
+    _cachedProfile = null;
+    _ver++;
+    _realUsername = "";
+    _realGlobalName = "";
+    if (myEnabled()) startDom(); else stopDom();
+    scheduleAvatarSweep();
+}
+
+// ─── Slot helpers ─────────────────────────────────────────────────────────────
+function genSlotId(): string {
+    return Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
+}
+
+function saveSlot(name: string, data: CustomData) {
+    const existing = profileSlots.find(s => s.name === name);
+    if (existing) existing.data = { ...data };
+    else profileSlots.push({ id: genSlotId(), name: name.trim(), data: { ...data } });
+    persistSync();
+    DataStore.set(DS_SLOTS, profileSlots).catch(() => { });
+}
+
+function deleteSlot(slotId: string) {
+    profileSlots = profileSlots.filter(s => s.id !== slotId);
+    persistSync();
+    DataStore.set(DS_SLOTS, profileSlots).catch(() => { });
+}
+
+// ─── Decoration helpers ───────────────────────────────────────────────────────
+function skuIdToHexHash(skuId: string): string {
+    let h1 = 0x811c9dc5 >>> 0;
+    let h2 = 0xcbf29ce4 >>> 0;
+    for (let i = 0; i < skuId.length; i++) {
+        h1 ^= skuId.charCodeAt(i);
+        h1 = Math.imul(h1, 0x01000193) >>> 0;
+        h2 ^= skuId.charCodeAt(skuId.length - 1 - i);
+        h2 = Math.imul(h2, 0x01000193) >>> 0;
+    }
+    const part = (n: number) => n.toString(16).padStart(8, "0");
+    return (part(h1) + part(h2) + part((h1 ^ h2) >>> 0) + part(Math.imul(h1, h2) >>> 0)).slice(0, 32);
+}
+
+function buildFakeDecoData(): { asset: string; skuId: string } | null {
+    const d = myData();
+    if (!myEnabled() || !d.avatarDecoration?.trim()) return null;
+    const id = d.avatarDecoration.trim();
+    return { asset: "a_" + skuIdToHexHash(id), skuId: id };
+}
+
+// ─── User cloning ─────────────────────────────────────────────────────────────
+function buildFakeUser(user: any): any {
+    if (!user || !isMe(user?.id) || !myEnabled()) return user;
+    if (_cacheInput === user && _cacheVersion === _ver && _cacheOutput) return _cacheOutput;
+
+    const real: any = user.__cu_isClone ? (_trueOriginal ?? user) : user;
+    if (!real.__cu_isClone) _trueOriginal = real;
+
+    const rU = real.__cu_isClone ? (real._rU ?? real.username) : real.username;
+    const rG = real.__cu_isClone ? (real._rG ?? real.globalName) : real.globalName;
+    const rD = real.__cu_isClone ? (real._rD ?? real.displayName) : real.displayName;
+
+    if (!real.__cu_isClone) {
+        if (rU) _realUsername = rU;
+        if (rG) _realGlobalName = rG;
+    }
+
+    const clone = Object.create(Object.getPrototypeOf(real));
+    const SKIP = new Set(["username", "globalName", "displayName", "__cu_isClone", "avatarDecorationData", "avatarDecoration"]);
+    for (const key of Reflect.ownKeys(real)) {
+        if (SKIP.has(key as string)) continue;
+        const desc = Object.getOwnPropertyDescriptor(real, key);
+        if (desc) Object.defineProperty(clone, key, desc);
+    }
+    Object.defineProperty(clone, "__cu_isClone", {
+        value: true, enumerable: false, configurable: true, writable: false,
+    });
+    clone._rU = rU; clone._rG = rG; clone._rD = rD;
+
+    const data = myData();
+    const fU = data.username?.trim() || rU;
+    const fG = data.globalName?.trim() || rG;
+    const fD = data.globalName?.trim() || rG || rD || rU;
+
+    Object.defineProperty(clone, "username", { get: () => fU, set: () => { }, configurable: true, enumerable: true });
+    Object.defineProperty(clone, "globalName", { get: () => fG, set: () => { }, configurable: true, enumerable: true });
+    Object.defineProperty(clone, "displayName", { get: () => fD, set: () => { }, configurable: true, enumerable: true });
+
+    clone.getTag = () => fU + "#0000";
+    clone.getGlobalName = () => fG;
+    clone.toString = () => fD;
+
+    if (data.createdAt) {
+        const fd = new Date(data.createdAt + "T12:00:00Z");
+        Object.defineProperty(clone, "createdAt", { get: () => fd, configurable: true, enumerable: true });
+    }
+
+    if (data.email?.trim()) clone.email = data.email.trim();
+    if (data.phone?.trim()) clone.phone = data.phone.trim();
+
+    const realPremium = real.premiumType ?? 0;
+    const fakePremium = (data.nitro === true || data.avatarDecoration?.trim() || data.profileEffect?.trim()) ? 2 : realPremium;
+    clone.premiumType = fakePremium;
+
+    if (data.nitro || data.avatarDecoration?.trim() || data.profileEffect?.trim()) {
+        clone.hasPremiumSubscription = () => true;
+        clone.isPremium = () => true;
+        clone.hasPremium = () => true;
+        clone.isNitro = () => true;
+    } else {
+        if (real.hasPremiumSubscription) clone.hasPremiumSubscription = real.hasPremiumSubscription.bind(real);
+        if (real.isPremium) clone.isPremium = real.isPremium.bind(real);
+        if (real.hasPremium) clone.hasPremium = real.hasPremium.bind(real);
+        if (real.isNitro) clone.isNitro = real.isNitro.bind(real);
+    }
+
+    const fakeDeco = buildFakeDecoData();
+    if (fakeDeco) {
+        clone.avatarDecoration = null;
+        clone.avatarDecorationData = fakeDeco;
+    } else {
+        clone.avatarDecoration = real.avatarDecoration ?? null;
+        clone.avatarDecorationData = real.avatarDecorationData ?? null;
+    }
+
+    _cacheInput = user;
+    _cacheOutput = clone;
+    _cacheVersion = _ver;
+    return clone;
+}
+
+function hookProfile(profile: any): any {
+    if (!profile || !myEnabled()) return profile;
+    if (_cachedProfileInput === profile && _cachedProfile && _cachedProfileVersion === _ver) {
+        return _cachedProfile;
+    }
+    try {
+        const data = myData();
+        const p = Object.assign(Object.create(Object.getPrototypeOf(profile)), profile);
+
+        if (data.bio?.trim()) p.bio = data.bio.trim();
+        if (data.pronouns?.trim()) p.pronouns = data.pronouns.trim();
+
+        if (typeof data.accentColor === "number" && isFinite(data.accentColor)) {
+            p.accentColor = data.accentColor;
+            if (data.nitro) {
+                const c2 = typeof data.accentColor2 === "number" && isFinite(data.accentColor2)
+                    ? data.accentColor2 : data.accentColor;
+                p.themeColors = [data.accentColor, c2];
+            }
+        }
+
+        if (data.nitro === true && data.banner?.trim()) {
+            p.banner = data.banner.trim();
+            p.premiumType = 2;
+        }
+
+        if (data.profileEffect?.trim()) {
+            const effectId = data.profileEffect.trim();
+            p.profileEffectId = effectId;
+            p.profileEffect = { expireAt: null, skuId: effectId };
+            if (!p.premiumType) p.premiumType = 2;
+        }
+
+        const fakeDeco = buildFakeDecoData();
+        if (fakeDeco) {
+            p.avatarDecoration = null;
+            p.avatarDecorationData = fakeDeco;
+            if (!p.premiumType) p.premiumType = 2;
+        }
+
+        _cachedProfileInput = profile;
+        _cachedProfile = p;
+        _cachedProfileVersion = _ver;
+        return p;
+    } catch { return profile; }
+}
+
+// ─── Store-level hooks ────────────────────────────────────────────────────────
+function applyStoreHooks() {
+    try {
+        const UPS = findByProps("getUserProfile", "getGuildMemberProfile");
+        if (UPS && !UPS._cu_ups_hooked) {
+            _hookedUserProfileStore = UPS;
+            _origUPSGetUserProfile = UPS.getUserProfile.bind(UPS);
+            _origUPSGetGuildMemberProfile = UPS.getGuildMemberProfile.bind(UPS);
+
+            UPS.getUserProfile = (userId: string) => {
+                try {
+                    const profile = _origUPSGetUserProfile(userId);
+                    if (!myEnabled() || !isMe(userId)) return profile;
+                    return hookProfile(profile ?? {});
+                } catch {
+                    return _origUPSGetUserProfile(userId);
+                }
+            };
+
+            UPS.getGuildMemberProfile = (userId: string, guildId: string) => {
+                try {
+                    const profile = _origUPSGetGuildMemberProfile(userId, guildId);
+                    if (!myEnabled() || !isMe(userId)) return profile;
+                    return hookProfile(profile ?? {});
+                } catch {
+                    return _origUPSGetGuildMemberProfile(userId, guildId);
+                }
+            };
+
+            UPS._cu_ups_hooked = true;
+        }
+    } catch { }
+
+    try {
+        const DecoStore = findByProps("getAvatarDecorationURL");
+        if (DecoStore && !DecoStore._cu_deco_hooked) {
+            _hookedDecoStore = DecoStore;
+            _origDecoURL = DecoStore.getAvatarDecorationURL.bind(DecoStore);
+
+            DecoStore.getAvatarDecorationURL = (opts: any) => {
+                try {
+                    if (myEnabled()) {
+                        const d = myData();
+                        if (d.avatarDecoration?.trim()) {
+                            const { avatarDecoration, userId } = opts ?? {};
+                            const myUid = myId();
+                            const decoId = d.avatarDecoration.trim();
+                            const fakeAsset = "a_" + skuIdToHexHash(decoId);
+                            const isOurs =
+                                (userId && userId === myUid) ||
+                                (avatarDecoration?.skuId === decoId) ||
+                                (avatarDecoration?.asset === fakeAsset);
+                            if (isOurs) {
+                                return `https://cdn.discordapp.com/media/v1/collectibles-shop/${decoId}/animated`;
+                            }
+                        }
+                    }
+                } catch { }
+                return _origDecoURL(opts);
+            };
+
+            DecoStore._cu_deco_hooked = true;
+        }
+    } catch { }
+}
+
+function removeStoreHooks() {
+    try {
+        if (_hookedUserProfileStore) {
+            if (_origUPSGetUserProfile) _hookedUserProfileStore.getUserProfile = _origUPSGetUserProfile;
+            if (_origUPSGetGuildMemberProfile) _hookedUserProfileStore.getGuildMemberProfile = _origUPSGetGuildMemberProfile;
+            delete _hookedUserProfileStore._cu_ups_hooked;
+            _hookedUserProfileStore = null;
+            _origUPSGetUserProfile = null;
+            _origUPSGetGuildMemberProfile = null;
+        }
+    } catch { }
+
+    try {
+        if (_hookedDecoStore && _origDecoURL) {
+            _hookedDecoStore.getAvatarDecorationURL = _origDecoURL;
+            delete _hookedDecoStore._cu_deco_hooked;
+            _hookedDecoStore = null;
+            _origDecoURL = null;
+        }
+    } catch { }
+}
+
+// ─── Avatar sweep ─────────────────────────────────────────────────────────────
+function scheduleAvatarSweep() {
+    if (_sweepScheduled) return;
+    _sweepScheduled = true;
+    setTimeout(() => { _sweepScheduled = false; domSweepAvatars(); }, 50);
+}
+
+function domSweepAvatars() {
+    const id = myId(); if (!id) return;
+    const data = myData();
+    const customSrc = myEnabled() && data.avatar?.trim() ? data.avatar.trim() : null;
+    document.querySelectorAll<HTMLImageElement>("img").forEach(img => {
+        const src = img.getAttribute("src") ?? "";
+        if (!src) return;
+        if (customSrc) {
+            if (src.includes("cdn.discordapp.com/avatars") && src.includes(id)) {
+                if (!(img as any).__cu_origSrc) (img as any).__cu_origSrc = src;
+                img.src = customSrc;
+                (img as any).__cu_patched = true;
+            }
+        } else {
+            if ((img as any).__cu_patched && (img as any).__cu_origSrc) {
+                img.src = (img as any).__cu_origSrc;
+                delete (img as any).__cu_origSrc;
+                delete (img as any).__cu_patched;
+            }
+        }
+    });
+}
+
+function startAvatarObserver() {
+    stopAvatarObserver();
+    _avatarMutObs = new MutationObserver(muts => {
+        if (!myEnabled() || !myData().avatar?.trim()) return;
+        let hasNew = false;
+        for (const m of muts) {
+            if (m.type === "childList" && m.addedNodes.length) { hasNew = true; break; }
+            if (m.type === "attributes" && m.target instanceof HTMLImageElement && m.attributeName === "src")
+                patchSingleDomAvatar(m.target as HTMLImageElement);
+        }
+        if (hasNew) scheduleAvatarSweep();
+    });
+    _avatarMutObs.observe(document.body, {
+        childList: true, subtree: true,
+        attributes: true, attributeFilter: ["src"],
+    });
+}
+
+function stopAvatarObserver() {
+    _avatarMutObs?.disconnect();
+    _avatarMutObs = null;
+}
+
+function patchSingleDomAvatar(img: HTMLImageElement) {
+    const id = myId();
+    const data = myData();
+    if (!id || !myEnabled() || !data.avatar?.trim()) return;
+    const src = img.getAttribute("src") ?? img.src ?? "";
+    if (src.includes("cdn.discordapp.com/avatars") && src.includes(id)) {
+        if (!(img as any).__cu_origSrc) (img as any).__cu_origSrc = src;
+        img.src = data.avatar.trim();
+        (img as any).__cu_patched = true;
+    }
+}
+
+// ─── DOM text observer ────────────────────────────────────────────────────────
+function getRealDates(): string[] {
+    try {
+        const u = UserStore.getCurrentUser(); if (!u?.id) return [];
+        const ms = Number(BigInt(u.id) >> 22n) + 1420070400000;
+        const d = new Date(ms);
+        const out = new Set<string>();
+        const opts: Intl.DateTimeFormatOptions[] = [
+            { day: "numeric", month: "short", year: "numeric" },
+            { day: "numeric", month: "long", year: "numeric" },
+            { month: "short", day: "numeric", year: "numeric" },
+            { month: "long", day: "numeric", year: "numeric" },
+        ];
+        for (const loc of ["en-US", "en-GB", navigator.language])
+            for (const o of opts) {
+                try {
+                    const s = new Intl.DateTimeFormat(loc, o).format(d);
+                    out.add(s); out.add(s.replace(/ /g, "\u00a0"));
+                } catch { }
+            }
+        out.add(d.getFullYear().toString());
+        return [...out].filter(s => s.length >= 4);
+    } catch { return []; }
+}
+
+function getFakeDates(iso: string): string[] {
+    try {
+        const d = new Date(iso + "T12:00:00Z");
+        const out = new Set<string>();
+        for (const o of [
+            { day: "numeric", month: "short", year: "numeric" },
+            { day: "numeric", month: "long", year: "numeric" },
+        ] as Intl.DateTimeFormatOptions[])
+            try { out.add(new Intl.DateTimeFormat(navigator.language, o).format(d)); } catch { }
+        return [...out];
+    } catch { return []; }
+}
+
+function patchTextNode(node: Text) {
+    if (!myEnabled() || !node.nodeValue) return;
+    const data = myData();
+    const orig = (node as any).__cu_orig ?? node.nodeValue;
+    let val = orig, hit = false;
+    if (data.createdAt) {
+        const rd = getRealDates(), fd = getFakeDates(data.createdAt);
+        if (rd.length && fd.length)
+            for (const r of rd)
+                if (r.length >= 4 && val.includes(r)) { val = val.split(r).join(fd[0]); hit = true; }
+    }
+    if (_realUsername && data.username?.trim() && val.includes(_realUsername)) {
+        val = val.split(_realUsername).join(data.username.trim()); hit = true;
+    }
+    if (_realGlobalName && data.globalName?.trim() && val.includes(_realGlobalName)) {
+        val = val.split(_realGlobalName).join(data.globalName.trim()); hit = true;
+    }
+    if (hit && val !== node.nodeValue) {
+        if ((node as any).__cu_orig === undefined) (node as any).__cu_orig = orig;
+        node.nodeValue = val;
+    }
+}
+
+function scanNode(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) { patchTextNode(node as Text); return; }
+    const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    let n: Node | null;
+    while ((n = w.nextNode())) patchTextNode(n as Text);
+}
+
+function flushDom() {
+    _domQueued = false;
+    if (!myEnabled()) { _domBatch = []; return; }
+    const batch = _domBatch; _domBatch = [];
+    for (const m of batch) {
+        if (m.type === "characterData") patchTextNode(m.target as Text);
+        else for (const a of m.addedNodes) scanNode(a);
+    }
+}
+
+function startDom() {
+    stopDom();
+    if (!myEnabled()) return;
+    try { scanNode(document.body); } catch { }
+    _domObserver = new MutationObserver(muts => {
+        if (!myEnabled() || !muts.length) return;
+        _domBatch.push(...muts);
+        if (!_domQueued) {
+            _domQueued = true;
+            setTimeout(() => requestAnimationFrame(flushDom), 10);
+        }
+    });
+    _domObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
+function stopDom() {
+    _domObserver?.disconnect();
+    _domObserver = null;
+    try {
+        const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let n: Node | null;
+        while ((n = w.nextNode()))
+            if ((n as any).__cu_orig !== undefined) {
+                n.nodeValue = (n as any).__cu_orig;
+                delete (n as any).__cu_orig;
+            }
+    } catch { }
+}
+
+// ─── Avatar URL hook ──────────────────────────────────────────────────────────
+function applyAvatarPatch() {
+    if (_avatarPatched || !(IconUtils as any)?.getUserAvatarURL) return;
+    _origAvatarFn = (IconUtils as any).getUserAvatarURL;
+    const orig = _origAvatarFn;
+    (IconUtils as any).getUserAvatarURL = function (user: any, ...args: any[]) {
+        const uid = user?.id ?? user?.userId;
+        if (myEnabled() && myData().avatar?.trim() && uid && isMe(uid)) return myData().avatar!;
+        return orig.call(this, user, ...args);
+    };
+    _avatarPatched = true;
+}
+
+// ─── Badge management ─────────────────────────────────────────────────────────
+function clearBadges() {
+    for (const badge of registeredBadges) {
+        try { removeProfileBadge(badge); } catch { }
+    }
+    registeredBadges = [];
+}
+
+function refreshBadges() {
+    clearBadges();
+    if (!myEnabled()) return;
+
+    const d = myData();
+    const shouldShow = ({ userId }: { userId: string }) => isMe(userId);
+    const nav = (link: string, inApp: boolean) => {
+        try {
+            if (inApp) NavigationRouter.transitionTo(`/settings/${link}`);
+            else (window as any).VencordNative?.native?.openExternal(link);
+        } catch { }
+    };
+
+    const nl = d.nitroLevel ?? -1;
+    if (nl >= 0 && NITRO_LEVELS[nl]) {
+        const badge: ProfileBadge = {
+            id: "bt-nitro",
+            description: `Subscriber since ${formatDisplayDate(d.nitroDate || d.createdAt, "Jan 1, 2023")}`,
+            iconSrc: NITRO_LEVELS[nl].icon,
+            position: BadgePosition.END,
+            onClick: () => nav("premium", true),
+            shouldShow,
+        };
+        try { addProfileBadge(badge); registeredBadges.push(badge); } catch { }
+    }
+
+    for (const b of BADGE_DEFS) {
+        if (d[b.key]) {
+            const badge: ProfileBadge = {
+                id: b.id,
+                description: b.desc,
+                iconSrc: b.iconSrc,
+                position: BadgePosition.END,
+                onClick: () => nav(b.link, b.inApp),
+                shouldShow,
+            };
+            try { addProfileBadge(badge); registeredBadges.push(badge); } catch { }
+        }
+    }
+
+    const gifts = d.giftBadges ?? [];
+    for (const g of GIFT_BADGES) {
+        if (gifts.includes(g.key)) {
+            const badge: ProfileBadge = {
+                id: `bt-${g.key}`,
+                description: g.desc,
+                iconSrc: g.iconSrc,
+                position: BadgePosition.END,
+                shouldShow,
+            };
+            try { addProfileBadge(badge); registeredBadges.push(badge); } catch { }
+        }
+    }
+
+    const bl = d.boostLevel ?? -1;
+    if (bl >= 0 && BOOST_LEVELS[bl]) {
+        const badge: ProfileBadge = {
+            id: "bt-boost",
+            description: `Server Boosting since ${formatDisplayDate(d.boostDate || d.createdAt, "Jan 1, 2024")}`,
+            iconSrc: BOOST_LEVELS[bl].icon,
+            position: BadgePosition.END,
+            onClick: () => nav("premium", true),
+            shouldShow,
+        };
+        try { addProfileBadge(badge); registeredBadges.push(badge); } catch { }
+    }
+}
+
+// ─── Context menu ─────────────────────────────────────────────────────────────
+const ctxMenuPatch: NavContextMenuPatchCallback = (children, { user }: any) => {
+    if (!children || !Array.isArray(children) || !user?.id) return;
+    try {
+        const me = UserStore.getCurrentUser();
+        if (!me || user.id === me.id) return;
+        const isCopied = myEnabled() && myData().copiedUserId === user.id;
+        children.push(
+            <Menu.MenuGroup>
+                {isCopied
+                    ? <Menu.MenuItem id="cp-remove-copy" label="Remove copied profile"
+                        color="danger" action={() => clearAndApply(myId())} />
+                    : <Menu.MenuItem id="cp-copy-profile" label="Copy this profile"
+                        action={() => doCopyProfile(user.id)} />
+                }
+            </Menu.MenuGroup>
+        );
+    } catch { }
+};
+
+async function doCopyProfile(userId: string) {
+    try {
+        const user = UserStore.getUser(userId) as any;
+        if (!user) return;
+        const data: CustomData = {
+            username: user.username || "",
+            globalName: user.globalName || "",
+            copiedUserId: userId,
+        };
+        try {
+            const url = (_origAvatarFn ?? (IconUtils as any)?.getUserAvatarURL)?.(user, false, 512)
+                ?? (user.avatar
+                    ? `https://cdn.discordapp.com/avatars/${userId}/${user.avatar}.${user.avatar.startsWith("a_") ? "gif" : "png"}?size=512`
+                    : "");
+            if (url) data.avatar = url;
+        } catch { }
+        try {
+            const ms = Number(BigInt(userId) >> 22n) + 1420070400000;
+            data.createdAt = new Date(ms).toISOString().slice(0, 10);
+        } catch { }
+        try {
+            if (user.avatarDecorationData?.skuId) data.avatarDecoration = user.avatarDecorationData.skuId;
+        } catch { }
+        saveAndApply(myId(), data);
+    } catch { }
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function pickFile(onResult: (dataUrl: string) => void) {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.onchange = () => {
+        const f = input.files?.[0]; if (!f) return;
+        const r = new FileReader();
+        r.onload = ev => { if (ev.target?.result) onResult(ev.target.result as string); };
+        r.readAsDataURL(f);
+    };
+    input.click();
+}
+
+function numToHex(n: number): string { return "#" + n.toString(16).padStart(6, "0"); }
+function hexToNum(v: string): number | null {
+    const h = v.replace("#", "");
+    const n = parseInt(h, 16);
+    return h.length === 6 && !isNaN(n) ? n : null;
+}
+
+// ─── Modal ────────────────────────────────────────────────────────────────────
+function Modal({ rootProps }: { rootProps: any }) {
+    const id = myId();
+    const [draft, setDraft] = React.useState<CustomData>(() => ({ ...(allData[id] ?? {}) }));
+    const [saving, setSaving] = React.useState(false);
+    const [slotOpen, setSlotOpen] = React.useState(false);
+    const [slotName, setSlotName] = React.useState("");
+    const [, forceUpdate] = React.useReducer(x => x + 1, 0);
+
+    function set<K extends keyof CustomData>(k: K, v: CustomData[K]) {
+        setDraft(d => ({ ...d, [k]: v }));
+    }
+
+    function toggleGift(key: string) {
+        const arr = draft.giftBadges ?? [];
+        if (arr.includes(key)) set("giftBadges", arr.filter(x => x !== key));
+        else set("giftBadges", [...arr, key]);
+    }
+
+    function onSave() {
+        setSaving(true);
+        try { saveAndApply(id, draft); }
+        finally { setSaving(false); rootProps.onClose(); }
+    }
+
+    function onReset() { clearAndApply(id); rootProps.onClose(); }
+
+    function handleSaveSlot() {
+        if (!slotName.trim()) return;
+        saveSlot(slotName.trim(), draft);
+        setSlotName("");
+        forceUpdate();
+    }
+
+    function handleDeleteSlot(sid: string) {
+        deleteSlot(sid);
+        forceUpdate();
+    }
+
+    const hex1 = draft.accentColor != null ? numToHex(draft.accentColor) : "";
+    const hex2 = draft.accentColor2 != null ? numToHex(draft.accentColor2) : "";
+    const giftBadges = draft.giftBadges ?? [];
+    const slotCount = profileSlots.length;
+
+    // Avatar upload row
+    const avatarValue = draft.avatar ?? "";
+    const bannerValue = draft.banner ?? "";
+
+    return (
+        <ModalRoot {...rootProps} size="medium">
+            <ModalHeader separator={false}>
+                <ProfileIcon width={16} height={16} color="var(--header-primary)" />
+                <Forms.FormTitle tag="h4" style={{ margin: "0 0 0 8px", flex: 1 }}>
+                    Custom Profile
+                </Forms.FormTitle>
+                <ModalCloseButton onClick={rootProps.onClose} />
+            </ModalHeader>
+
+            <ModalContent>
+                <div className="cp-body">
+                    {/* ─── Slot Manager ─── */}
+                    <div className="cp-slot-dropdown">
+                        <div className="cp-slot-header" onClick={() => setSlotOpen(!slotOpen)}>
+                            <div className="cp-slot-header-icon">
+                                <svg width={18} height={18} viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z" />
+                                </svg>
+                            </div>
+                            <div className="cp-slot-header-text">
+                                <div className="cp-slot-header-title">Profile Slots</div>
+                                <div className="cp-slot-header-subtitle">
+                                    {slotCount === 0
+                                        ? "Save and switch between profiles"
+                                        : `${slotCount} saved slot${slotCount !== 1 ? "s" : ""}`}
+                                </div>
+                            </div>
+                            <div className={`cp-slot-chevron${slotOpen ? " cp-slot-open" : ""}`}>
+                                <svg width={20} height={20} viewBox="0 0 24 24" fill="none"
+                                    stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="m6 9 6 6 6-6" />
+                                </svg>
+                            </div>
+                        </div>
+                        {slotOpen && (
+                            <div className="cp-slot-body">
+                                {profileSlots.length === 0 && (
+                                    <div className="cp-slot-empty">
+                                        No saved slots yet. Fill in your profile and save a slot below.
+                                    </div>
+                                )}
+                                {profileSlots.map(slot => (
+                                    <div key={slot.id} className="cp-slot-card">
+                                        {slot.data.avatar ? (
+                                            <img src={slot.data.avatar} alt="" className="cp-slot-avatar"
+                                                onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} />
+                                        ) : (
+                                            <div className="cp-slot-avatar-placeholder">
+                                                <ProfileIcon width={18} height={18} color="var(--text-muted)" />
+                                            </div>
+                                        )}
+                                        <div className="cp-slot-info">
+                                            <div className="cp-slot-name">{slot.name}</div>
+                                            <div className="cp-slot-detail">
+                                                {slot.data.globalName
+                                                    ? `${slot.data.globalName}${slot.data.username ? ` · @${slot.data.username}` : ""}`
+                                                    : slot.data.username
+                                                        ? `@${slot.data.username}`
+                                                        : "No name set"}
+                                            </div>
+                                        </div>
+                                        <div className="cp-slot-actions">
+                                            <Button size={Button.Sizes.SMALL} color={Button.Colors.BRAND}
+                                                onClick={() => setDraft({ ...slot.data })}>Load</Button>
+                                            <Button size={Button.Sizes.SMALL} color={Button.Colors.RED}
+                                                onClick={() => handleDeleteSlot(slot.id)}>Delete</Button>
+                                        </div>
+                                    </div>
+                                ))}
+                                <div className="cp-slot-save-row">
+                                    <div className="cp-slot-save-input">
+                                        <TextInput value={slotName}
+                                            placeholder='Slot name (e.g. "Alt 1", "Gamer Mode")'
+                                            onChange={(v: string) => setSlotName(v)} />
+                                    </div>
+                                    <Button size={Button.Sizes.MEDIUM} color={Button.Colors.GREEN}
+                                        onClick={handleSaveSlot}>Save Slot</Button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* ─── Username ─── */}
+                    <div className="cp-section">
+                        <div className="cp-label">Username</div>
+                        <TextInput value={draft.username ?? ""} placeholder="my_username"
+                            onChange={(v: string) => set("username", v)} />
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Display Name</div>
+                        <TextInput value={draft.globalName ?? ""} placeholder="My Name"
+                            onChange={(v: string) => set("globalName", v)} />
+                    </div>
+
+                    {/* ─── Avatar ─── */}
+                    <div className="cp-section">
+                        <div className="cp-label">Profile Picture</div>
+                        <div className="cp-img-row">
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <TextInput placeholder="Image URL..."
+                                    value={avatarValue.startsWith("data:") ? "" : avatarValue}
+                                    onChange={(v: string) => set("avatar", v)} />
+                            </div>
+                            <button className="cp-icon-btn cp-brand-btn"
+                                onClick={() => pickFile(v => set("avatar", v))}
+                                title="Upload">
+                                <svg width={14} height={14} viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z" />
+                                </svg>
+                            </button>
+                            {avatarValue && <img src={avatarValue} alt="" className="cp-img-preview" />}
+                            {avatarValue && (
+                                <button className="cp-icon-btn" onClick={() => set("avatar", "")} title="Clear">
+                                    <svg width={10} height={10} viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                                        <path d="M18 6 6 18M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* ─── Nitro toggle ─── */}
+                    <div className="cp-toggle-card" onClick={() => set("nitro", !draft.nitro)}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="cp-toggle-title">Simulate Nitro</div>
+                            <div className="cp-toggle-sub">Enables banner and profile color</div>
+                        </div>
+                        <div className="cp-toggle" style={{ background: draft.nitro ? "#23a55a" : "rgba(255,255,255,0.15)" }}>
+                            <div className="cp-toggle-knob" style={{ left: draft.nitro ? 21 : 3 }} />
+                        </div>
+                    </div>
+
+                    {draft.nitro && (
+                        <div className="cp-section">
+                            <div className="cp-label">Banner</div>
+                            <div className="cp-img-row">
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                    <TextInput placeholder="Image URL..."
+                                        value={bannerValue.startsWith("data:") ? "" : bannerValue}
+                                        onChange={(v: string) => set("banner", v)} />
+                                </div>
+                                <button className="cp-icon-btn cp-brand-btn"
+                                    onClick={() => pickFile(v => set("banner", v))}
+                                    title="Upload">
+                                    <svg width={14} height={14} viewBox="0 0 24 24" fill="currentColor">
+                                        <path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z" />
+                                    </svg>
+                                </button>
+                                {bannerValue && <img src={bannerValue} alt="" className="cp-img-preview" />}
+                                {bannerValue && (
+                                    <button className="cp-icon-btn" onClick={() => set("banner", "")} title="Clear">
+                                        <svg width={10} height={10} viewBox="0 0 24 24" fill="none"
+                                            stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                                            <path d="M18 6 6 18M6 6l12 12" />
+                                        </svg>
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="cp-section">
+                        <div className="cp-label">Bio</div>
+                        <TextInput value={draft.bio ?? ""} placeholder="My description..."
+                            onChange={(v: string) => set("bio", v)} />
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Pronouns</div>
+                        <TextInput value={draft.pronouns ?? ""} placeholder="he/him"
+                            onChange={(v: string) => set("pronouns", v)} />
+                    </div>
+
+                    {/* ─── Color rows ─── */}
+                    <div className="cp-section">
+                        <div className="cp-label">Profile Color (Nitro — Gradient Possible)</div>
+                        <div className="cp-color-row">
+                            <span className="cp-color-label">Color 1</span>
+                            <input type="color" className="cp-swatch" value={hex1 || "#5865f2"}
+                                onChange={e => { const n = hexToNum(e.target.value); if (n != null) set("accentColor", n); }} />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <TextInput value={hex1} placeholder="#rrggbb"
+                                    onChange={(v: string) => {
+                                        const n = hexToNum(v);
+                                        if (n != null) set("accentColor", n);
+                                        else if (!v || v === "#") set("accentColor", undefined);
+                                    }} />
+                            </div>
+                            {hex1 && (
+                                <button className="cp-icon-btn" onClick={() => set("accentColor", undefined)} title="Clear">
+                                    <svg width={10} height={10} viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                                        <path d="M18 6 6 18M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            )}
+                        </div>
+                        <div className="cp-color-row">
+                            <span className="cp-color-label">Color 2</span>
+                            <input type="color" className="cp-swatch" value={hex2 || "#5865f2"}
+                                onChange={e => { const n = hexToNum(e.target.value); if (n != null) set("accentColor2", n); }} />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <TextInput value={hex2} placeholder="#rrggbb"
+                                    onChange={(v: string) => {
+                                        const n = hexToNum(v);
+                                        if (n != null) set("accentColor2", n);
+                                        else if (!v || v === "#") set("accentColor2", undefined);
+                                    }} />
+                            </div>
+                            {hex2 && (
+                                <button className="cp-icon-btn" onClick={() => set("accentColor2", undefined)} title="Clear">
+                                    <svg width={10} height={10} viewBox="0 0 24 24" fill="none"
+                                        stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                                        <path d="M18 6 6 18M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Account Creation Date</div>
+                        <TextInput type="date" value={draft.createdAt ?? ""}
+                            onChange={(v: string) => set("createdAt", v)} />
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Email (Local Display)</div>
+                        <TextInput value={draft.email ?? ""} placeholder="example@mail.com"
+                            onChange={(v: string) => set("email", v)} />
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Phone (Local Display)</div>
+                        <TextInput value={draft.phone ?? ""} placeholder="+1 555 000 0000"
+                            onChange={(v: string) => set("phone", v)} />
+                    </div>
+
+                    {/* ─── Badges ─── */}
+                    <div className="cp-section">
+                        <div className="cp-label">Standard Badges</div>
+                        <div className="cp-badge-grid">
+                            {BADGE_DEFS.map(b => (
+                                <button key={b.id}
+                                    className={`cp-badge-pill ${draft[b.key] ? "cp-badge-pill-on" : ""}`}
+                                    onClick={() => set(b.key as any, !draft[b.key])}>
+                                    <img src={b.iconSrc} alt="" />
+                                    <span>{b.desc}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Nitro Badge</div>
+                        <div className="cp-badge-grid">
+                            <button className={`cp-badge-pill ${(draft.nitroLevel ?? -1) === -1 ? "cp-badge-pill-on" : ""}`}
+                                onClick={() => set("nitroLevel", -1)}>
+                                <span>None</span>
+                            </button>
+                            {NITRO_LEVELS.map((n, i) => (
+                                <button key={i}
+                                    className={`cp-badge-pill ${draft.nitroLevel === i ? "cp-badge-pill-on" : ""}`}
+                                    onClick={() => set("nitroLevel", i)}>
+                                    <img src={n.icon} alt="" />
+                                    <span>{n.label}</span>
+                                </button>
+                            ))}
+                        </div>
+                        {(draft.nitroLevel ?? -1) !== -1 && (
+                            <div style={{ marginTop: 10 }}>
+                                <div className="cp-label" style={{ fontSize: 10 }}>Subscribed Since</div>
+                                <TextInput type="date" value={draft.nitroDate ?? ""}
+                                    onChange={(v: string) => set("nitroDate", v)} />
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Boost Badge</div>
+                        <div className="cp-badge-grid">
+                            <button className={`cp-badge-pill ${(draft.boostLevel ?? -1) === -1 ? "cp-badge-pill-on" : ""}`}
+                                onClick={() => set("boostLevel", -1)}>
+                                <span>None</span>
+                            </button>
+                            {BOOST_LEVELS.map((b, i) => (
+                                <button key={i}
+                                    className={`cp-badge-pill ${draft.boostLevel === i ? "cp-badge-pill-on" : ""}`}
+                                    onClick={() => set("boostLevel", i)}>
+                                    <img src={b.icon} alt="" />
+                                    <span>{b.label}</span>
+                                </button>
+                            ))}
+                        </div>
+                        {(draft.boostLevel ?? -1) !== -1 && (
+                            <div style={{ marginTop: 10 }}>
+                                <div className="cp-label" style={{ fontSize: 10 }}>Boosted Since</div>
+                                <TextInput type="date" value={draft.boostDate ?? ""}
+                                    onChange={(v: string) => set("boostDate", v)} />
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Gifting Badges</div>
+                        <div className="cp-badge-grid">
+                            {GIFT_BADGES.map(g => (
+                                <button key={g.key}
+                                    className={`cp-badge-pill ${giftBadges.includes(g.key) ? "cp-badge-pill-on" : ""}`}
+                                    onClick={() => toggleGift(g.key)}>
+                                    <img src={g.iconSrc} alt="" />
+                                    <span>{g.desc}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* ─── Decoration & Effect at bottom ─── */}
+                    <div className="cp-section">
+                        <div className="cp-label">Avatar Decoration</div>
+                        <div className="cp-deco-grid">
+                            <Tooltip text="None" position="top">
+                                {(tp: any) => (
+                                    <div {...tp}
+                                        className={`cp-deco-tile${!draft.avatarDecoration ? " cp-deco-tile-selected" : ""}`}
+                                        onClick={() => set("avatarDecoration", "")}>
+                                        <span className="cp-deco-none">None</span>
+                                    </div>
+                                )}
+                            </Tooltip>
+                            {AVATAR_DECORATIONS.map(deco => (
+                                <Tooltip key={deco.id} text={deco.label} position="top">
+                                    {(tp: any) => (
+                                        <div {...tp}
+                                            className={`cp-deco-tile${draft.avatarDecoration === deco.id ? " cp-deco-tile-selected" : ""}`}
+                                            onClick={() => set("avatarDecoration", draft.avatarDecoration === deco.id ? "" : deco.id)}>
+                                            <img src={getDecorationUrl(deco.id, true)} alt={deco.label}
+                                                onError={e => {
+                                                    const img = e.target as HTMLImageElement;
+                                                    if (img.src.includes("/animated")) img.src = getDecorationUrl(deco.id, false);
+                                                    else img.style.opacity = "0.15";
+                                                }} />
+                                        </div>
+                                    )}
+                                </Tooltip>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="cp-section">
+                        <div className="cp-label">Profile Effect</div>
+                        <div className="cp-badge-grid">
+                            <button className={`cp-badge-pill ${!draft.profileEffect ? "cp-badge-pill-on" : ""}`}
+                                onClick={() => set("profileEffect", "")}>
+                                <span>None</span>
+                            </button>
+                            {PROFILE_EFFECTS.map(eff => (
+                                <button key={eff.id}
+                                    className={`cp-badge-pill ${draft.profileEffect === eff.id ? "cp-badge-pill-on" : ""}`}
+                                    onClick={() => set("profileEffect", draft.profileEffect === eff.id ? "" : eff.id)}>
+                                    <span>{eff.label}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            </ModalContent>
+
+            <ModalFooter className="cp-footer">
+                <Button color={Button.Colors.TRANSPARENT} look={Button.Looks.LINK}
+                    onClick={rootProps.onClose}>Cancel</Button>
+                <Button color={Button.Colors.RED} onClick={onReset}>Reset</Button>
+                <Button color={Button.Colors.BRAND} disabled={saving} onClick={onSave}>
+                    {saving ? "Saving…" : "Save"}
+                </Button>
+            </ModalFooter>
+        </ModalRoot>
+    );
+}
+
+// ─── ProfileIcon ──────────────────────────────────────────────────────────────
+function ProfileIcon({ width = 20, height = 20, color = "#b5bac1" }: any) {
+    return (
+        <svg width={width} height={height} viewBox="0 0 24 24" style={{ display: "block", flexShrink: 0 }}>
+            <path fill={color} d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z" />
+        </svg>
+    );
+}
+
+// ─── Header button ────────────────────────────────────────────────────────────
+function HeaderBtn() {
+    const [hovered, setHovered] = React.useState(false);
+    return (
+        <Tooltip text="Custom Profile" position="bottom">
+            {(tp: any) => (
+                <div {...tp}
+                    onClick={() => openModal(p => <Modal rootProps={p} />)}
+                    onMouseEnter={(e: any) => { setHovered(true); tp.onMouseEnter?.(e); }}
+                    onMouseLeave={(e: any) => { setHovered(false); tp.onMouseLeave?.(e); }}
+                    style={{
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        width: 32, height: 32, borderRadius: 4, cursor: "pointer",
+                        background: hovered ? "var(--background-modifier-hover)" : "transparent",
+                    }}>
+                    <ProfileIcon width={20} height={20} color={hovered ? "#dbdee1" : "#b5bac1"} />
+                </div>
+            )}
+        </Tooltip>
+    );
+}
+
+loadSync();
+
+// ─── Plugin ───────────────────────────────────────────────────────────────────
+export default definePlugin({
+    name: "CustomProfile",
+    description: "Locally customise your profile (username, avatar, banner, bio, badges, decorations, effects, email/phone) — client-side only.",
+    authors: [{ id: 251354923692720128n, name: "dada" }],
+    dependencies: ["HeaderBarAPI", "ContextMenuAPI", "BadgeAPI"],
+
+    patches: [
+        {
+            find: ':"SHOULD_LOAD");',
+            replacement: {
+                match: /\i(?:\?)?.getPreviewBanner\(\i,\i,\i\)(?=.{0,100}"COMPLETE")/,
+                replace: "$self.patchBannerUrl(arguments[0])||$&",
+            },
+        },
+        {
+            find: "obfuscatedEmail",
+            noWarn: true,
+            replacement: [
+                { match: /obfuscatedEmail:(\i)/, replace: "obfuscatedEmail:$self.fakeObfEmail($1)" },
+                { match: /obfuscatedPhone:(\i)/, replace: "obfuscatedPhone:$self.fakeObfPhone($1)" },
+            ],
+        },
+    ],
+
+    fakeObfEmail(real: string | null | undefined) {
+        try {
+            const d = myData();
+            if (myEnabled() && d.email?.trim()) {
+                const result = obfuscateEmail(d.email.trim());
+                if (result) return result;
+            }
+        } catch { }
+        return real ?? null;
+    },
+    fakeObfPhone(real: string | null | undefined) {
+        try {
+            const d = myData();
+            if (myEnabled() && d.phone?.trim()) {
+                const result = obfuscatePhone(d.phone.trim());
+                if (result) return result;
+            }
+        } catch { }
+        return real ?? null;
+    },
+
+    patchBannerUrl({ displayProfile }: any) {
+        const d = myData();
+        if (!myEnabled() || !d.nitro || !d.banner?.trim()) return null;
+        try { return isMe(displayProfile?.userId) ? d.banner : null; } catch { return null; }
+    },
+
+    toolboxActions: {
+        "Open Custom Profile"() { openModal(p => <Modal rootProps={p} />); },
+    },
+
+    async start() {
+        try {
+            applyAvatarPatch();
+            addHeaderBarButton("cp-btn", () => <HeaderBtn />, 10);
+            addContextMenuPatch("user-context", ctxMenuPatch);
+            FluxDispatcher.subscribe("CONNECTION_OPEN", onConnectionOpen);
+
+            try {
+                const US = UserStore as any;
+                if (US && !US._cu_hooked) {
+                    const origGetCurrent = US.getCurrentUser.bind(US);
+                    const origGetUser = US.getUser.bind(US);
+
+                    US.getCurrentUser = () => buildFakeUser(origGetCurrent());
+                    US.getUser = (userId: string) => {
+                        const user = origGetUser(userId);
+                        if (isMe(userId)) return buildFakeUser(user ?? origGetCurrent());
+                        return user;
+                    };
+
+                    US._cu_hooked = true;
+                    (this as any)._origGetCurrentUser = origGetCurrent;
+                    (this as any)._origGetUser = origGetUser;
+                    (this as any)._hookedUS = US;
+                }
+            } catch { }
+
+            try {
+                const origFn = (this as any)._origGetCurrentUser ?? (UserStore as any).getCurrentUser;
+                const u = origFn?.() as any;
+                if (u && !u.__cu_isClone) {
+                    if (u.username) _realUsername = u.username;
+                    if (u.globalName) _realGlobalName = u.globalName;
+                    _trueOriginal = u;
+                }
+            } catch { }
+
+            try {
+                if (SnowflakeUtils?.extractTimestamp && !_origExtractTimestamp) {
+                    _origExtractTimestamp = (SnowflakeUtils as any).extractTimestamp;
+                    const orig = _origExtractTimestamp;
+                    (SnowflakeUtils as any).extractTimestamp = (snowflake: string) => {
+                        const d = myData();
+                        if (myEnabled() && d.createdAt && isMe(snowflake))
+                            return new Date(d.createdAt + "T12:00:00Z").getTime();
+                        return orig(snowflake);
+                    };
+                }
+            } catch { }
+
+            applyStoreHooks();
+            await loadAsync();
+            applyAvatarPatch();
+            applyStoreHooks();
+            refreshBadges();
+            forceRerender();
+
+            if (myEnabled()) {
+                startDom();
+                setTimeout(() => { startAvatarObserver(); scheduleAvatarSweep(); forceRerender(); }, 500);
+            }
+        } catch (e) {
+            console.error("[CustomProfile] start error:", e);
+        }
+    },
+
+    stop() {
+        try {
+            removeHeaderBarButton("cp-btn");
+            removeContextMenuPatch("user-context", ctxMenuPatch);
+            FluxDispatcher.unsubscribe("CONNECTION_OPEN", onConnectionOpen);
+            stopDom();
+            stopAvatarObserver();
+            clearBadges();
+
+            document.querySelectorAll<HTMLImageElement>("img").forEach(img => {
+                if ((img as any).__cu_patched && (img as any).__cu_origSrc) {
+                    img.src = (img as any).__cu_origSrc;
+                    delete (img as any).__cu_origSrc;
+                    delete (img as any).__cu_patched;
+                }
+            });
+
+            try {
+                const US = (this as any)._hookedUS;
+                const origCurrent = (this as any)._origGetCurrentUser;
+                const origGet = (this as any)._origGetUser;
+                if (US) {
+                    if (origCurrent) US.getCurrentUser = origCurrent;
+                    if (origGet) US.getUser = origGet;
+                    delete US._cu_hooked;
+                }
+            } catch { }
+
+            if (_origExtractTimestamp && SnowflakeUtils) {
+                (SnowflakeUtils as any).extractTimestamp = _origExtractTimestamp;
+                _origExtractTimestamp = null;
+            }
+            if (_origAvatarFn && IconUtils) {
+                (IconUtils as any).getUserAvatarURL = _origAvatarFn;
+                _avatarPatched = false;
+            }
+
+            removeStoreHooks();
+        } catch (e) {
+            console.error("[CustomProfile] stop error:", e);
+        }
+    },
+
+    settingsAboutComponent() {
+        return (
+            <Button onClick={() => openModal(p => <Modal rootProps={p} />)}>
+                Open Custom Profile Editor
+            </Button>
+        );
+    },
+});
